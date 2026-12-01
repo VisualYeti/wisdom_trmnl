@@ -5,3 +5,6 @@ srv/node_modules/
 srv/data/
 srv/.env
 srv/dist/
+
+# iOS app (separate repository)
+app/

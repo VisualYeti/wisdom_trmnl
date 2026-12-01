@@ -8,6 +8,12 @@ Display a daily quote from Merlin Mann's "The Wisdom Project" - [wisdom.limo](ht
 Preview the [web client ](https://wisdom.visualyeti.com)
 
 ---
+
+### iOS app and widget
+
+A native SwiftUI app with Home Screen and Lock Screen widgets that size each quote to fit, plus Siri support. [Download on the App Store](https://apps.apple.com/app/wisdom-project-quotes/id6833582909).
+
+---
 ### TRMNL recipe and private plugin
 
 #### Now available as a Trmnl recipe
