@@ -8,3 +8,10 @@ srv/dist/
 
 # iOS app (separate repository)
 app/
+
+# Deploy settings (see deploy.config.example.sh)
+deploy.config.sh
+
+# Yarn (srv/): keep the vendored release, ignore caches and install state
+srv/.yarn/*
+!srv/.yarn/releases

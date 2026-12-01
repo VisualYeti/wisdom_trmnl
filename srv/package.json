@@ -11,7 +11,9 @@
     "setup": "tsx scripts/setup.ts",
     "generate-key": "tsx scripts/generate-api-key.ts",
     "sync": "tsx scripts/sync-quotes.ts",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "deploy": "../deploy.sh",
+    "deploy:dry-run": "../deploy.sh --dry-run"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",
@@ -30,5 +32,14 @@
     "@types/node-cron": "^3.0.11",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
+  },
+  "packageManager": "yarn@4.17.0",
+  "dependenciesMeta": {
+    "better-sqlite3": {
+      "built": true
+    },
+    "esbuild": {
+      "built": true
+    }
   }
 }

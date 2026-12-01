@@ -14,14 +14,15 @@ A Node.js server that serves daily quotes from Merlin Mann's [Wisdom Project](ht
 ## Quick Start
 
 ```bash
-# Install dependencies
-npm install
+# Install dependencies (Yarn 4, vendored in .yarn/releases; Node version in .nvmrc)
+nvm use
+yarn install
 
 # Initialize database and generate admin API key
-npm run setup
+yarn setup
 
 # Start the server
-npm run dev
+yarn dev
 ```
 
 The setup script will display your admin API key. **Save it securely** - it won't be shown again.
@@ -30,18 +31,20 @@ The setup script will display your admin API key. **Save it securely** - it won'
 
 | Command | Description |
 |---------|-------------|
-| `npm run dev` | Start with hot reload (development) |
-| `npm run build` | Compile TypeScript |
-| `npm start` | Run compiled version (production) |
-| `npm run setup` | Initialize DB and create admin key |
-| `npm run sync` | Manually sync quotes from source |
-| `npm run generate-key` | Generate a new API key |
-| `npm test` | Run the tests (Node test runner, in-memory database) |
+| `yarn dev` | Start with hot reload (development) |
+| `yarn build` | Compile TypeScript |
+| `yarn start` | Run compiled version (production) |
+| `yarn setup` | Initialize DB and create admin key |
+| `yarn sync` | Manually sync quotes from source |
+| `yarn generate-key` | Generate a new API key |
+| `yarn test` | Run the tests (Node test runner, in-memory database) |
+| `yarn deploy` | Build, test and deploy to production (see [Deploying](#deploying)) |
+| `yarn deploy:dry-run` | Show what a deploy would change, without changing anything |
 
 ### Generate API Key Options
 
 ```bash
-npm run generate-key -- --name "My App" --admin
+yarn generate-key --name "My App" --admin
 ```
 
 - `--name <name>` - Description for the key
@@ -191,6 +194,36 @@ ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Production (behind nginx)
 TRUST_PROXY=false
+```
+
+## Deploying
+
+`yarn deploy` (or `./deploy.sh` from the repository root) deploys the server and the web client. There is no git checkout on the server; the files are copied with rsync.
+
+One-time setup on your machine:
+
+```bash
+cp deploy.config.example.sh deploy.config.sh   # in the repository root; gitignored
+```
+
+Set `DEPLOY_HOST` (an ssh target or alias) and `DEPLOY_PATH` (e.g. `/srv/wisdom`) in it.
+
+A deploy:
+
+1. Runs `yarn install --immutable`, `yarn build` and `yarn test` locally and stops if anything fails.
+2. Removes what is left of an old git checkout on the server (`.git`, `.gitignore`, `.nvmrc`, `ReadMe.md`, `screenshot.png` and `trmnl/` in `DEPLOY_PATH`). This only does anything the first time.
+3. rsyncs `web/` to `DEPLOY_PATH/web` (the nginx root) and `srv/` to `DEPLOY_PATH/srv`, deleting files that no longer exist locally. The server's own `srv/.env`, `srv/data/` (the database) and `srv/node_modules/` are never touched. `srv/test/` and the TRMNL plugin are not shipped; TRMNL loads the plugin from its own site.
+4. On the server, installs dependencies with the Node version in `.nvmrc`, restarts the app under pm2 (`ecosystem.config.cjs`) on that same Node, saves the pm2 process list and checks that `/api/v1/health` answers.
+
+Options: `--dry-run` shows what would change and which Node and pm2 the server has, without writing anything; `--debug` traces every command, locally and on the server. Pass them after `yarn deploy`, or use `yarn deploy:dry-run`.
+
+The server needs nvm, the `.nvmrc` Node version (`nvm install`), and pm2 on nvm's default Node. The app runs on the `.nvmrc` Node even when pm2's daemon runs on another; better-sqlite3 is a native module and has to run on the Node it was installed with. A deploy restarts the app (a second or two of downtime).
+
+The nginx config is not deployed automatically. Changes to `deploy/nginx-wisdom.conf` are applied by hand:
+
+```bash
+sudo cp /srv/wisdom/srv/deploy/nginx-wisdom.conf /etc/nginx/sites-enabled/wisdom
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ## Production with nginx
