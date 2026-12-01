@@ -15,3 +15,6 @@ deploy.config.sh
 # Yarn (srv/): keep the vendored release, ignore caches and install state
 srv/.yarn/*
 !srv/.yarn/releases
+
+# Illustrator source files (kept locally, not in the repo)
+*.ai
