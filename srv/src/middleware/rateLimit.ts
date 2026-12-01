@@ -1,13 +1,27 @@
 import rateLimit from 'express-rate-limit';
 import { Request } from 'express';
 import { config } from '../config.js';
-import { apiKeyStore } from '../services/rateLimitStore.js';
+import { apiKeyStore, publicIpStore } from '../services/rateLimitStore.js';
+import { findActiveApiKey } from '../services/apiKeyService.js';
 
-function extractKeyPrefix(req: Request): string | null {
-  const apiKey = req.get(config.apiKeyHeader);
-  if (!apiKey || typeof apiKey !== 'string' || apiKey.length < 8) return null;
-  // Return first 8 chars as prefix (e.g., "wk_abc12")
-  return apiKey.substring(0, 8);
+const rateLimitMessage = {
+  success: false,
+  error: {
+    code: 'RATE_LIMIT_EXCEEDED',
+    message: 'Too many requests. Please try again later.',
+  },
+};
+
+// Paths (relative to /api) that use only the public IP limiter.
+export const PUBLIC_API_PATHS = new Set(['/v1/quote/public', '/v1/quotes/public/history']);
+
+// Rate limit valid API keys per key; everything else (no key, or a key that
+// doesn't check out) per client IP. Keying on the raw header would let callers
+// dodge the limit by rotating junk values, or burn another key's quota.
+function apiKeyOrIp(req: Request): string {
+  const provided = req.get(config.apiKeyHeader);
+  const apiKey = provided ? findActiveApiKey(provided) : null;
+  return apiKey ? `key:${apiKey.key_prefix}#${apiKey.id}` : `ip:${req.ip ?? 'unknown'}`;
 }
 
 export const apiRateLimiter = rateLimit({
@@ -16,17 +30,16 @@ export const apiRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   store: apiKeyStore,
-  validate: { xForwardedForHeader: false },
-  message: {
-    success: false,
-    error: {
-      code: 'RATE_LIMIT_EXCEEDED',
-      message: 'Too many requests. Please try again later.',
-    },
-  },
-  keyGenerator: (req) => {
-    // Extract key prefix from header (before auth middleware runs)
-    const prefix = extractKeyPrefix(req);
-    return prefix || req.ip || 'unknown';
-  },
+  message: rateLimitMessage,
+  keyGenerator: apiKeyOrIp,
+});
+
+// Stricter limiter for the public (no API key) endpoints, by IP
+export const publicRateLimiter = rateLimit({
+  windowMs: config.publicRateLimitWindowMs,
+  max: config.publicRateLimitMaxRequests,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: publicIpStore,
+  message: rateLimitMessage,
 });

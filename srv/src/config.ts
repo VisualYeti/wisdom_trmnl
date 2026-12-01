@@ -22,8 +22,12 @@ export const config = {
   rateLimitMaxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '60', 10),
   publicRateLimitWindowMs: parseInt(process.env.PUBLIC_RATE_LIMIT_WINDOW_MS || '60000', 10),
   publicRateLimitMaxRequests: parseInt(process.env.PUBLIC_RATE_LIMIT_MAX_REQUESTS || '10', 10),
+  // Most days the public history endpoint returns per request (at least 1)
+  publicHistoryMaxDays: Math.max(1, parseInt(process.env.PUBLIC_HISTORY_MAX_DAYS || '7', 10) || 7),
 
-  allowedOrigins: process.env.ALLOWED_ORIGINS?.split(',') || ['*'],
+  allowedOrigins: process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+    : ['*'],
   trustProxy: process.env.TRUST_PROXY === 'true',
 
   isDev: process.env.NODE_ENV !== 'production',

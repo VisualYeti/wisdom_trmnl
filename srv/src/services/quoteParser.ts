@@ -41,15 +41,23 @@ function shouldSkipLine(line: string): boolean {
 
   if (trimmed.length === 0) return true;
   if (/^[-*_]{3,}$/.test(trimmed)) return true; // Horizontal dividers
-  if (trimmed.startsWith('<!--')) return true; // HTML comment start
-  if (trimmed === '-->') return true; // HTML comment end
+  if (trimmed.startsWith('<')) return true; // Raw HTML blocks (<hr>, <div>, ...)
   if (trimmed.startsWith('#')) return true; // Markdown headings
 
   return false;
 }
 
+// Remove HTML comments, including ones that span lines. Upstream uses them to
+// hide drafts and asides, which must never be served as (part of) a quote.
+// An unclosed comment is dropped up to the end of its line.
+function stripHtmlComments(markdown: string): string {
+  return markdown
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--.*$/gm, '');
+}
+
 export function parseWisdomMarkdown(markdown: string): ParseResult {
-  const lines = markdown.split('\n');
+  const lines = stripHtmlComments(markdown).split('\n');
   const quotes: ParsedQuote[] = [];
   let totalLines = lines.length;
   let relatedChains = 0;
@@ -133,9 +141,23 @@ export function parseWisdomMarkdown(markdown: string): ParseResult {
   };
 }
 
-// Convert markdown inline formatting to HTML (matching client-side logic)
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
+// Convert markdown inline formatting to HTML (matching client-side logic).
+// The source text comes from a third-party file and clients insert the result
+// as HTML, so escape it first; only the tags generated below are ever emitted.
 export function markdownToHtml(text: string): string {
-  return text
+  return escapeHtml(text)
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') // Bold
     .replace(/\*(.*?)\*/g, '<em>$1</em>') // Italic
     .replace(/`([^`]+)`/g, '<code>$1</code>') // Inline code

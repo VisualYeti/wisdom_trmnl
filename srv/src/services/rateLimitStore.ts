@@ -28,8 +28,9 @@ export class TrackableStore implements Store {
     this.windowMs = options.windowMs;
     this.maxHits = typeof options.max === 'number' ? options.max : 60;
 
-    // Clean up expired entries periodically
-    setInterval(() => this.cleanup(), this.windowMs);
+    // Clean up expired entries periodically (unref'd so it never keeps the
+    // process alive on its own)
+    setInterval(() => this.cleanup(), this.windowMs).unref();
   }
 
   async increment(key: string): Promise<ClientRateLimitInfo> {

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDb } from '../db/index.js';
+import { getDb, prepare } from '../db/index.js';
 
 export interface ApiKey {
   id: number;
@@ -47,26 +47,32 @@ export function generateApiKey(name?: string, isAdmin: boolean = false): Generat
   };
 }
 
-export function validateApiKey(providedKey: string): ApiKey | null {
-  const db = getDb();
-  const keyHash = hashKey(providedKey);
-
-  const record = db.prepare(`
+// Look up an active key without side effects (used by the rate limiter).
+export function findActiveApiKey(providedKey: string): ApiKey | null {
+  const record = prepare(`
     SELECT * FROM api_keys
     WHERE key_hash = ?
     AND is_active = TRUE
     AND invalidated_at IS NULL
-  `).get(keyHash) as ApiKey | undefined;
+  `).get(hashKey(providedKey)) as ApiKey | undefined;
+
+  return record || null;
+}
+
+export function validateApiKey(providedKey: string): ApiKey | null {
+  const record = findActiveApiKey(providedKey);
 
   if (record) {
-    // Update last_used_at
-    db.prepare(`
+    // Update last_used_at, at most once a minute, so a busy key doesn't
+    // cost a database write on every request
+    prepare(`
       UPDATE api_keys SET last_used_at = datetime('now')
       WHERE id = ?
+      AND (last_used_at IS NULL OR last_used_at < datetime('now', '-1 minute'))
     `).run(record.id);
   }
 
-  return record || null;
+  return record;
 }
 
 export function listApiKeys(): Omit<ApiKey, 'key_hash'>[] {

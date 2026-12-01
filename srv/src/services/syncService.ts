@@ -11,8 +11,17 @@ interface SyncResult {
   error?: string;
 }
 
+const FETCH_TIMEOUT_MS = 15_000;
+
+// Refuse a sync that would deactivate more than this share of active quotes.
+// Protects against an upstream format change or an error page served with a
+// 200, either of which would otherwise retire every quote at once.
+const MAX_DEACTIVATED_SHARE = 0.5;
+
 export async function fetchWisdomMarkdown(): Promise<string> {
-  const response = await fetch(config.wisdomSourceUrl);
+  const response = await fetch(config.wisdomSourceUrl, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
 
   if (!response.ok) {
     throw new Error(`Failed to fetch wisdom.md: ${response.status} ${response.statusText}`);
@@ -34,50 +43,62 @@ export async function syncQuotesFromSource(): Promise<SyncResult> {
       console.log(`Parsed ${stats.quotesFound} quotes (${stats.relatedChains} with related chains)`);
     }
 
-    // Begin transaction
+    if (quotes.length === 0) {
+      throw new Error('Parsed 0 quotes from source; refusing to sync.');
+    }
+
+    const activeCount = (db.prepare('SELECT COUNT(*) as count FROM quotes WHERE is_active = TRUE').get() as { count: number }).count;
+    if (activeCount > 0 && quotes.length < activeCount * (1 - MAX_DEACTIVATED_SHARE)) {
+      throw new Error(
+        `Parsed only ${quotes.length} quotes but ${activeCount} are active; refusing to sync.`
+      );
+    }
+
+    // Insert only when the quote is new; otherwise just reactivate it. An
+    // upsert would use up an AUTOINCREMENT id on every sync.
     const insertQuote = db.prepare(`
       INSERT INTO quotes (content, content_hash, is_active)
       VALUES (?, ?, TRUE)
-      ON CONFLICT(content_hash) DO UPDATE SET
-        content = excluded.content,
-        is_active = TRUE
     `);
 
-    const insertRelation = db.prepare(`
-      INSERT OR IGNORE INTO quote_relations (parent_quote_id, related_quote_id, relation_order)
+    const activateQuote = db.prepare(`
+      UPDATE quotes SET is_active = TRUE WHERE id = ?
+    `);
+
+    const upsertRelation = db.prepare(`
+      INSERT INTO quote_relations (parent_quote_id, related_quote_id, relation_order)
       VALUES (?, ?, ?)
+      ON CONFLICT(parent_quote_id, related_quote_id) DO UPDATE SET
+        relation_order = excluded.relation_order
     `);
 
     const getQuoteByHash = db.prepare(`
       SELECT id FROM quotes WHERE content_hash = ?
     `);
 
-    const transaction = db.transaction((quotes: ParsedQuote[]) => {
-      // First, mark all quotes as potentially inactive
-      // (we'll reactivate them as we process)
-      // Skip this on first sync when table is empty
-      const countResult = db.prepare('SELECT COUNT(*) as count FROM quotes').get() as { count: number };
-      if (countResult.count > 0) {
-        db.prepare('UPDATE quotes SET is_active = FALSE').run();
+    // Returns the quote's id and whether it was newly added
+    const ensureQuote = (content: string, contentHash: string): { id: number; added: boolean } => {
+      const existing = getQuoteByHash.get(contentHash) as { id: number } | undefined;
+      if (existing) {
+        activateQuote.run(existing.id);
+        return { id: existing.id, added: false };
       }
+      const result = insertQuote.run(content, contentHash);
+      return { id: Number(result.lastInsertRowid), added: true };
+    };
+
+    const transaction = db.transaction((quotes: ParsedQuote[]) => {
+      // Mark all quotes inactive; the ones still in the source are
+      // reactivated below
+      db.prepare('UPDATE quotes SET is_active = FALSE').run();
 
       for (const quote of quotes) {
-        // Insert or update the main quote
-        const result = insertQuote.run(quote.content, quote.contentHash);
-
-        if (result.changes > 0) {
-          if (result.lastInsertRowid) {
-            quotesAdded++;
-          } else {
-            quotesUpdated++;
-          }
+        const parent = ensureQuote(quote.content, quote.contentHash);
+        if (parent.added) {
+          quotesAdded++;
+        } else {
+          quotesUpdated++;
         }
-
-        // Get the quote ID
-        const quoteRow = getQuoteByHash.get(quote.contentHash) as { id: number } | undefined;
-        if (!quoteRow) continue;
-
-        const parentQuoteId = quoteRow.id;
 
         // Process related quotes
         for (let i = 0; i < quote.relatedQuotes.length; i++) {
@@ -87,15 +108,8 @@ export async function syncQuotesFromSource(): Promise<SyncResult> {
             .update(relatedContent)
             .digest('hex');
 
-          // Insert the related quote
-          insertQuote.run(relatedContent, relatedHash);
-
-          // Get the related quote ID
-          const relatedRow = getQuoteByHash.get(relatedHash) as { id: number } | undefined;
-          if (!relatedRow) continue;
-
-          // Create the relation
-          insertRelation.run(parentQuoteId, relatedRow.id, i + 1);
+          const related = ensureQuote(relatedContent, relatedHash);
+          upsertRelation.run(parent.id, related.id, i + 1);
         }
       }
     });
@@ -137,7 +151,9 @@ export function getLastSyncTime(): Date | null {
     LIMIT 1
   `).get() as { sync_timestamp: string } | undefined;
 
-  return row ? new Date(row.sync_timestamp) : null;
+  // SQLite's CURRENT_TIMESTAMP is UTC ("YYYY-MM-DD HH:MM:SS") with no zone
+  // marker; parsed as-is it would be read as server local time
+  return row ? new Date(row.sync_timestamp.replace(' ', 'T') + 'Z') : null;
 }
 
 export function shouldSync(): boolean {

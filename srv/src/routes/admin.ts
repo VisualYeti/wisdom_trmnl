@@ -16,6 +16,17 @@ router.post('/keys', requireAdminKey, (req, res) => {
   try {
     const { name, is_admin } = req.body || {};
 
+    if (name !== undefined && name !== null && (typeof name !== 'string' || name.length > 100)) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_NAME',
+          message: 'name must be a string of at most 100 characters.',
+        },
+      });
+      return;
+    }
+
     const generated = generateApiKey(name, is_admin === true);
 
     res.status(201).json({

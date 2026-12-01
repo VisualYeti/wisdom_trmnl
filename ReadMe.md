@@ -44,9 +44,10 @@ Quotes are now served through an api. You can either host your own quote server,
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/health` | Health check (rate limited: 10/min per IP) |
+| GET | `/api/v1/health` | Health check |
 | GET | `/api/v1/quote/public` | Get today's quote (rate limited: 10/min per IP) |
-| GET | `/api/v1/quote/public?date=YYYY-MM-DD` | Get specific date's quote (rate limited: 10/min per IP) |
+| GET | `/api/v1/quote/public?date=YYYY-MM-DD` | Get the quote for your local date (rate limited: 10/min per IP) |
+| GET | `/api/v1/quotes/public/history?date=YYYY-MM-DD&days=7` | Get the quotes for the previous days (rate limited: 10/min per IP) |
 
 #### More details in the [Server README](srv/README.md)
 

@@ -2,7 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { config } from './config.js';
-import { apiRateLimiter } from './middleware/rateLimit.js';
+import { apiRateLimiter, PUBLIC_API_PATHS } from './middleware/rateLimit.js';
 import routes from './routes/index.js';
 
 const app = express();
@@ -16,17 +16,19 @@ if (config.trustProxy) {
 app.use(helmet());
 
 // CORS
+// No credentials: auth is an API key header, never cookies.
 app.use(cors({
   origin: config.allowedOrigins.includes('*') ? '*' : config.allowedOrigins,
-  credentials: true,
 }));
 
 // Parse JSON bodies
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
 
-// Rate limiting (skip public endpoint - it has its own rate limiter)
+// Rate limiting (skip public endpoints - they have their own IP rate limiter).
+// Express routing ignores case and a trailing slash, so normalize the same way.
 app.use('/api', (req, res, next) => {
-  if (req.path === '/v1/quote/public') {
+  const path = req.path.toLowerCase().replace(/\/+$/, '');
+  if (PUBLIC_API_PATHS.has(path)) {
     return next();
   }
   return apiRateLimiter(req, res, next);

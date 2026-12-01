@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "setup": "tsx scripts/setup.ts",
     "generate-key": "tsx scripts/generate-api-key.ts",
-    "sync": "tsx scripts/sync-quotes.ts"
+    "sync": "tsx scripts/sync-quotes.ts",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",

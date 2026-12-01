@@ -36,6 +36,7 @@ The setup script will display your admin API key. **Save it securely** - it won'
 | `npm run setup` | Initialize DB and create admin key |
 | `npm run sync` | Manually sync quotes from source |
 | `npm run generate-key` | Generate a new API key |
+| `npm test` | Run the tests (Node test runner, in-memory database) |
 
 ### Generate API Key Options
 
@@ -53,8 +54,34 @@ npm run generate-key -- --name "My App" --admin
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/v1/health` | Health check |
-| GET | `/api/v1/quote/public` | Get today's quote (rate limited: 10/min per IP) |
-| GET | `/api/v1/quote/public?date=YYYY-MM-DD` | Get specific date's quote (rate limited: 10/min per IP) |
+| GET | `/api/v1/quote/public` | Get today's quote (server UTC date) |
+| GET | `/api/v1/quote/public?date=YYYY-MM-DD` | Get the quote for the client's local date |
+| GET | `/api/v1/quotes/public/history?date=YYYY-MM-DD&days=7` | Get the stored quotes for the days before `date` (read only) |
+
+The public endpoints share one rate limit per client IP (`PUBLIC_RATE_LIMIT_MAX_REQUESTS`, default 10/min) and are not counted against the API key limit.
+
+**Dates.** `date` is the client's local date. A quote is only picked and stored for a date within one day of the server's UTC date (UTC yesterday, today or tomorrow), which covers every time zone. A date outside that window returns its stored quote if it has one, and otherwise `404` with error code `NO_QUOTE_FOR_DATE`. A missing or malformed `date` falls back to the server's UTC date. The same rules apply to the authenticated `/api/v1/quote`.
+
+**History.** `/api/v1/quotes/public/history` returns the stored quotes for `date - 1` back to `date - days`, newest first. `date` itself is not included (get today from `/quote/public`), and days with no stored quote are left out. It never picks or stores a quote.
+
+- `date` (required): the client's local date. Must be within one day of the server's UTC date, otherwise `400` `INVALID_DATE`.
+- `days` (optional, default 7): must be a whole number, otherwise `400` `INVALID_DAYS`. Values outside 1 to `PUBLIC_HISTORY_MAX_DAYS` (default 7) are clamped.
+- Responses are cacheable for an hour (`Cache-Control: public, max-age=3600`).
+
+```json
+{
+  "success": true,
+  "data": {
+    "quotes": [
+      { "date": "2026-11-30", "quote": "…markdown…", "quote_html": "…" },
+      { "date": "2026-11-29", "quote": "…markdown…", "quote_html": "…" }
+    ]
+  },
+  "meta": { "timestamp": "2026-12-01T18:00:00.000Z" }
+}
+```
+
+`quote` is the Markdown source. `quote_html` is the same text with HTML escaped and the inline Markdown (bold, italic, code, strikethrough) converted to tags, so it is safe to insert as HTML.
 
 ### Authenticated (requires API key)
 
@@ -66,6 +93,8 @@ npm run generate-key -- --name "My App" --admin
 
 ### Admin (requires admin API key)
 
+In production nginx blocks these from the internet (see `deploy/nginx-wisdom.conf`); call them over SSH against `http://127.0.0.1:3001`.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/v1/admin/keys` | Generate new API key |
@@ -73,7 +102,7 @@ npm run generate-key -- --name "My App" --admin
 | DELETE | `/api/v1/admin/keys/:id` | Invalidate an API key |
 | POST | `/api/v1/admin/sync` | Force re-sync from source |
 | GET | `/api/v1/admin/stats` | Get quote statistics |
-| POST | `/api/v1/admin/reset-cycle` | Reset served quotes cycle |
+| POST | `/api/v1/admin/reset-cycle` | Reset served quotes cycle (also deletes all stored daily picks, which empties the history) |
 | GET | `/api/v1/admin/rate-limits/keys` | View API key rate limit status |
 | GET | `/api/v1/admin/rate-limits/public` | View public IP rate limit status |
 
@@ -154,7 +183,10 @@ RATE_LIMIT_MAX_REQUESTS=60
 PUBLIC_RATE_LIMIT_WINDOW_MS=60000
 PUBLIC_RATE_LIMIT_MAX_REQUESTS=10
 
-# CORS
+# Most days /quotes/public/history returns per request
+PUBLIC_HISTORY_MAX_DAYS=7
+
+# CORS (comma-separated origins, or * for all)
 ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Production (behind nginx)
@@ -184,14 +216,21 @@ server {
 }
 ```
 
-Set `TRUST_PROXY=true` in `.env` when running behind a proxy.
+Set `TRUST_PROXY=true` in `.env` when running behind a proxy, and have the proxy set `X-Forwarded-For` to the client address (`$remote_addr`) rather than appending to it, so clients can't spoof their IP for rate limiting. Set `NODE_ENV=production` so internal error messages are not returned to clients.
+
+The production config for wisdom.visualyeti.com is in `deploy/nginx-wisdom.conf`. It serves the web client from `../web` with security headers, proxies `/quotes/` to the server, and blocks the admin endpoints.
 
 ## How Quote Selection Works
 
-1. Each day, the server selects a quote that hasn't been served yet
-2. If the selected quote has "Related:" quotes, those are served on subsequent days
-3. Once all quotes have been served, the cycle resets
-4. The same quote is served all day (cached in `daily_quote` table)
+1. The first request for a date (inside the one-day window) picks that date's quote and stores it in `daily_quote`. Every later request for that date, from any client, gets the same quote, and stored picks are kept, so they can be shown as history.
+2. If the previous date's quote (the requested date minus one day, in plain UTC date arithmetic) has "Related:" quotes, or was part of a chain that isn't finished, the next quote in that chain is picked. So a parent served on day N is followed by its first "Related:" quote on day N+1, whichever time zone asks for day N+1 first.
+3. Otherwise a random quote that hasn't been served this cycle is picked. Quotes that only appear as "Related:" follow-ups are never picked at random.
+4. Once every active quote has been served, the cycle resets (`served_quotes` is cleared; `daily_quote` is kept).
+5. The admin `reset-cycle` endpoint clears both `served_quotes` and `daily_quote`. That also deletes every stored past pick, so history views will be empty until new days are served.
+
+## Sync
+
+The server fetches `WISDOM_SOURCE_URL` on startup (if the last sync was more than 24 hours ago) and daily at `SYNC_HOUR`. Quotes are the bullet lines under "The Wisdom so far"; HTML comments and raw HTML lines are ignored. Quotes no longer in the source are marked inactive rather than deleted. A sync is refused (and logged as failed) if the fetch takes longer than 15 seconds, if the source parses to no quotes, or if it would deactivate more than half of the active quotes, which protects against an upstream format change or an error page.
 
 ## Database
 
@@ -200,7 +239,7 @@ SQLite database stored at `./data/wisdom.db` with tables:
 - `quotes` - All parsed quotes
 - `quote_relations` - Links for "Related:" chains
 - `served_quotes` - Tracks which quotes have been served
-- `daily_quote` - Caches today's quote selection
+- `daily_quote` - The quote picked for each date (kept; this is what history returns)
 - `api_keys` - Hashed API keys
 - `sync_log` - Sync operation history
 
