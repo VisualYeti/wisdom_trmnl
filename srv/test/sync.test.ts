@@ -31,6 +31,35 @@ describe('quoteParser', () => {
     ]);
   });
 
+  test('continuation prefixes attach to the quote above, in order', () => {
+    const { quotes } = parseWisdomMarkdown(`## The Wisdom so far
+
+- Close the door behind you.
+- Except: Always hold the door.
+- Your calendar is a portfolio of promises.
+- Thus: Only real commitments go on it.
+- Corollary: Tentative events get question marks.
+- Get a rain jacket.
+- Unrelated: project management is preparing for what isn't happening.
+- Relatedly unrelated: umbrellas should need a license.
+- Some people tell you what to think.
+- Related. Few are good at all of it.
+- relatedly related: really.
+- But: not everyone.
+- Alternatively: ignore them.
+- Butter is good.
+- Thusly, a standalone quote.
+`);
+    assert.deepEqual(quotes.map((q) => [q.content, q.relatedQuotes.length]), [
+      ['Close the door behind you.', 1],
+      ['Your calendar is a portfolio of promises.', 2],
+      ['Get a rain jacket.', 2],
+      ['Some people tell you what to think.', 4],
+      ['Butter is good.', 0],
+      ['Thusly, a standalone quote.', 0],
+    ]);
+  });
+
   test('markdownToHtml escapes HTML before applying formatting', () => {
     assert.equal(
       markdownToHtml('<img src=x onerror=alert(1)> & "q" *em*'),
@@ -68,6 +97,23 @@ describe('syncQuotesFromSource', () => {
     assert.equal(second.quotesUpdated, 3);
     assert.equal(maxId(), idAfterFirst);
     assert.equal(activeCount(), 4);
+  });
+
+  test('drops relations the source no longer has', async () => {
+    await syncQuotesFromSource();
+    const relations = () =>
+      getDb().prepare(`SELECT p.content AS parent, r.content AS related FROM quote_relations qr
+        JOIN quotes p ON p.id = qr.parent_quote_id JOIN quotes r ON r.id = qr.related_quote_id`).all();
+    assert.equal(relations().length, 1);
+
+    // The follow-up moves under the first quote
+    body = SOURCE.replace(
+      '- First quote.',
+      '- First quote.\n- Related: follow-up to the second.'
+    ).replace('- Second quote.<!-- a hidden aside\n -->\n- Related: follow-up to the second.', '- Second quote.');
+    const result = await syncQuotesFromSource();
+    assert.equal(result.success, true);
+    assert.deepEqual(relations(), [{ parent: 'First quote.', related: 'Related: follow-up to the second.' }]);
   });
 
   test('refuses a source that parses to no quotes and keeps quotes active', async () => {

@@ -19,15 +19,17 @@ function hashContent(content: string): string {
   return crypto.createHash('sha256').update(content).digest('hex');
 }
 
-function isRelatedLine(line: string): boolean {
-  const lower = line.toLowerCase();
-  return (
-    lower.startsWith('related:') ||
-    lower.startsWith('related.') ||
-    lower.startsWith('related corollary:') ||
-    lower.startsWith('relatedly related:') ||
-    lower.startsWith('corollary:')
-  );
+// Lines that continue the quote above them and don't stand on their own, so
+// they are served as a chain after it rather than picked at random. Upstream
+// uses "Related:", "Related.", "Relatedly related:", "Related corollary:",
+// "Corollary:", and a few one-offs: "Thus:", "But:", "Except:",
+// "Alternatively:", "Unrelated:" (a riff on the previous line, e.g. "this also
+// goes for...") and "Relatedly unrelated:". Matched case-insensitively.
+const CONTINUATION_PREFIX =
+  /^(related(ly related|ly unrelated)?|related corollary|unrelated|corollary|thus|but|except|alternatively)[:.]\s/i;
+
+export function isRelatedLine(line: string): boolean {
+  return CONTINUATION_PREFIX.test(line);
 }
 
 function cleanQuoteLine(line: string): string {

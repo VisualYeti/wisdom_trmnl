@@ -6,7 +6,7 @@ A Node.js server that serves daily quotes from Merlin Mann's [Wisdom Project](ht
 
 - Parses quotes from the official wisdom.md source
 - Serves one quote per day, cycling through all quotes before repeating
-- Handles "Related:" quote chains (serves related quotes on consecutive days)
+- Handles "Related:" quote chains and other follow-ups (serves them on consecutive days)
 - API key authentication
 - Automatic daily sync from GitHub source
 - SQLite database for tracking
@@ -225,19 +225,21 @@ The production config for wisdom.visualyeti.com is in `deploy/nginx-wisdom.conf`
 1. The first request for a date (inside the one-day window) picks that date's quote and stores it in `daily_quote`. Every later request for that date, from any client, gets the same quote, and stored picks are kept, so they can be shown as history.
 2. If the previous date's quote (the requested date minus one day, in plain UTC date arithmetic) has "Related:" quotes, or was part of a chain that isn't finished, the next quote in that chain is picked. So a parent served on day N is followed by its first "Related:" quote on day N+1, whichever time zone asks for day N+1 first.
 3. Otherwise a random quote that hasn't been served this cycle is picked. Quotes that only appear as "Related:" follow-ups are never picked at random.
+
+A follow-up is a bullet that continues the quote above it rather than standing on its own. The parser treats a bullet as a follow-up when it starts with one of these prefixes (any letter case): `Related:`, `Related.`, `Relatedly related:`, `Related corollary:`, `Corollary:`, `Unrelated:`, `Relatedly unrelated:`, `Thus:`, `But:`, `Except:` or `Alternatively:`. Follow-ups attach, in order, to the nearest bullet above them that isn't one. So "Close the door behind you." is followed the next day by "Except: Always hold the door."
 4. Once every active quote has been served, the cycle resets (`served_quotes` is cleared; `daily_quote` is kept).
 5. The admin `reset-cycle` endpoint clears both `served_quotes` and `daily_quote`. That also deletes every stored past pick, so history views will be empty until new days are served.
 
 ## Sync
 
-The server fetches `WISDOM_SOURCE_URL` on startup (if the last sync was more than 24 hours ago) and daily at `SYNC_HOUR`. Quotes are the bullet lines under "The Wisdom so far"; HTML comments and raw HTML lines are ignored. Quotes no longer in the source are marked inactive rather than deleted. A sync is refused (and logged as failed) if the fetch takes longer than 15 seconds, if the source parses to no quotes, or if it would deactivate more than half of the active quotes, which protects against an upstream format change or an error page.
+The server fetches `WISDOM_SOURCE_URL` on startup (if the last sync was more than 24 hours ago) and daily at `SYNC_HOUR`. Quotes are the bullet lines under "The Wisdom so far"; HTML comments and raw HTML lines are ignored. Quotes no longer in the source are marked inactive rather than deleted. Chain links (`quote_relations`) are rebuilt to match the source on every sync; stored `daily_quote` rows are not touched. A sync is refused (and logged as failed) if the fetch takes longer than 15 seconds, if the source parses to no quotes, or if it would deactivate more than half of the active quotes, which protects against an upstream format change or an error page.
 
 ## Database
 
 SQLite database stored at `./data/wisdom.db` with tables:
 
 - `quotes` - All parsed quotes
-- `quote_relations` - Links for "Related:" chains
+- `quote_relations` - Links from a quote to its follow-ups ("Related:" chains), rebuilt on each sync
 - `served_quotes` - Tracks which quotes have been served
 - `daily_quote` - The quote picked for each date (kept; this is what history returns)
 - `api_keys` - Hashed API keys

@@ -70,6 +70,7 @@ export async function syncQuotesFromSource(): Promise<SyncResult> {
       VALUES (?, ?, ?)
       ON CONFLICT(parent_quote_id, related_quote_id) DO UPDATE SET
         relation_order = excluded.relation_order
+      RETURNING id
     `);
 
     const getQuoteByHash = db.prepare(`
@@ -91,6 +92,7 @@ export async function syncQuotesFromSource(): Promise<SyncResult> {
       // Mark all quotes inactive; the ones still in the source are
       // reactivated below
       db.prepare('UPDATE quotes SET is_active = FALSE').run();
+      const keptRelationIds: number[] = [];
 
       for (const quote of quotes) {
         const parent = ensureQuote(quote.content, quote.contentHash);
@@ -109,9 +111,17 @@ export async function syncQuotesFromSource(): Promise<SyncResult> {
             .digest('hex');
 
           const related = ensureQuote(relatedContent, relatedHash);
-          upsertRelation.run(parent.id, related.id, i + 1);
+          const row = upsertRelation.get(parent.id, related.id, i + 1) as { id: number };
+          keptRelationIds.push(row.id);
         }
       }
+
+      // Drop relations the source no longer has (a follow-up moved to another
+      // quote or became a quote of its own), so chains match the source and a
+      // former follow-up can be picked at random again. Stored daily_quote rows
+      // are not affected.
+      db.prepare('DELETE FROM quote_relations WHERE id NOT IN (SELECT value FROM json_each(?))')
+        .run(JSON.stringify(keptRelationIds));
     });
 
     transaction(quotes);
