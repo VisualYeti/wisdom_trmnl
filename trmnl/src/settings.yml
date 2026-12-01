@@ -4,7 +4,7 @@ no_screen_padding: 'no'
 dark_mode: 'yes'
 static_data: '{}'
 polling_verb: get
-polling_url: 'https://wisdom.visualyeti.com/quotes/api/v1/quote/public?date={{ "now" | date: "%Y-%m-%d" }}'
+polling_url: 'https://wisdom.visualyeti.com/quotes/api/v1/quote/public?date={{ "now" | date: "%s" | plus: trmnl.user.utc_offset | date: "%Y-%m-%d" }}'
 polling_headers: ''
 polling_body: ''
 name: The Wisdom Project Quotes
